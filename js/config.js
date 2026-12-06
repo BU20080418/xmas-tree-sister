@@ -77,6 +77,8 @@ export const CONFIG = {
     },
 
     preload: {
+        // 换过照片就把这一串改掉（任意字符串）：图片 URL 会带上它绕开浏览器缓存
+        assetVersion: '20261206-sister',
         /**
          * 把照片放进 ./images/，再建一个 images/manifest.json 列出文件名即可自动加载。
          * 参考 images/manifest.example.json。没有这个文件就静默跳过 —— 不会产生 404 刷屏。

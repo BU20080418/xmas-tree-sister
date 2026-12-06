@@ -120,7 +120,7 @@ export async function loadInitialPhotos() {
     // 并发加载虽然也是按序 push，但串行能保证"下标 n 就绪时 n-1 一定已就位"，
     // 中途捏合不会抽到还在加载的空位。
     const list = local.length
-        ? local.map((name) => ({ url: `./images/${name}`, name }))
+        ? local.map((name) => ({ url: `./images/${name}?v=${encodeURIComponent(CONFIG.preload.assetVersion || '1')}`, name }))
         : CONFIG.preload.fallbackImages.map((url) => ({ url, name: url.split('/').pop() }));
 
     const startedAt = performance.now();
