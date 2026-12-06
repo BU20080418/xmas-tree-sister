@@ -747,8 +747,12 @@ export function setDebug(text) {
  * ?intro=0 跳过（自动化验收用），?intro=1 强制播，同一标签页只播一次。
  */
 const INTRO_DONE_EVENT = 'xmas:intro-done';
-const HUD_READY_SELECTORS = ['h1', '.controls-wrapper', '#status-panel', '#side-tools', '#photo-nav'];
+const HUD_READY_SELECTORS = ['h1', '.h1-sub', '.controls-wrapper', '#status-panel', '#side-tools', '#photo-nav'];
 const INTRO_FALLBACK_MS = 5200;
+/* 欢迎卡在场时长：0ms 淡入（300ms 完成）→ 3000ms 起淡出（400ms）→ 3400ms 移除。
+   用户要求「1.2 秒内出现、3 秒后淡出」，所以这里按页面时间卡 3000ms。 */
+const INTRO_CARD_HOLD_MS = 3000;
+const INTRO_CARD_FADE_MS = 400;
 
 function setHudReady(ready) {
     const value = ready ? 'true' : 'false';
@@ -777,19 +781,25 @@ function resolveIntroMode() {
 let introCardTimer = 0;
 let introCardGone = false;
 
-/* 卡片只在前 1.3 秒存在：900ms 起淡出 400ms、1300ms 前移除。
- * 3D 演出有 3.2 秒，卡片必须让路，否则用户只看到一张静态标题，
- * 树是「突然就摆好了」。跳过时发 xmas:intro-skip，由 3D 那边立刻收尾。
+/* 卡片只在最前面 3 秒存在：3000ms 起淡出 400ms、3400ms 前移除。
+ * 3D 演出也有 3 秒，卡片和它同时退场，用户不会只看到一张静态标题。
+ * 点页面任意处 = 只关卡片，不打断 3D 演出；Esc / 空格 / 回车才是跳过整段开场。
  */
 function closeIntroCard(reason) {
     const card = document.getElementById('intro-card');
     if (!card || introCardGone) return;
     introCardGone = true;
     window.clearTimeout(introCardTimer);
+    window.removeEventListener('pointerdown', onIntroPointer, true);
     card.classList.add('is-out');
     document.body.classList.remove('intro-playing');
-    window.setTimeout(() => card.remove(), 460);
+    window.setTimeout(() => card.remove(), INTRO_CARD_FADE_MS + 60);
     if (reason === 'skip') window.dispatchEvent(new CustomEvent('xmas:intro-skip'));
+}
+
+/* 点任意处关闭卡片（捕获阶段，免得被 canvas / 按钮吃掉） */
+function onIntroPointer() {
+    closeIntroCard('dismiss');
 }
 
 function initIntro() {
@@ -821,13 +831,13 @@ function initIntro() {
     }
 
     // 卡片节拍按「页面时间」算，不是按 initIntro 被调用的时间：
-    // 0ms 淡入（300ms）→ 900ms 淡出（400ms）→ 1300ms 移除。
-    // initUI 本身可能 1.2s 才跑到，那就直接撤，别让卡片赖在 3D 演出前面。
+    // 0ms 淡入（300ms）→ 3000ms 淡出（400ms）→ 3400ms 移除。
+    // initUI 本身可能 1.2s 才跑到，那就按剩余时间接着算，别让卡片赖着不走。
     const elapsed = performance.now();
-    if (elapsed >= 1300) {
+    if (elapsed >= INTRO_CARD_HOLD_MS) {
         closeIntroCard('timeline');
     } else {
-        introCardTimer = window.setTimeout(() => closeIntroCard('timeline'), Math.max(0, 900 - elapsed));
+        introCardTimer = window.setTimeout(() => closeIntroCard('timeline'), Math.max(0, INTRO_CARD_HOLD_MS - elapsed));
     }
 
     let finished = false;
@@ -839,6 +849,8 @@ function initIntro() {
         window.clearTimeout(guardTimer);
         window.removeEventListener(INTRO_DONE_EVENT, onIntroDone);
         window.removeEventListener('keydown', onIntroKey, true);
+        // 3D 演完就把欢迎卡一起收掉，别让半透明的卡压在刚亮起来的树上
+        closeIntroCard('timeline');
         setHudReady(true);
         // data-intro 从 on 变 done：CSS 里「播放中藏 HUD」的规则失效，靠 transition 入场
         document.documentElement.setAttribute('data-intro', 'done');
@@ -864,7 +876,8 @@ function initIntro() {
 
     window.addEventListener(INTRO_DONE_EVENT, onIntroDone);
     window.addEventListener('keydown', onIntroKey, true);
-    card.addEventListener('pointerdown', skip);
+    // 点任意处只关卡片（不动 3D 演出），捕获阶段监听，按钮和画布也收得到
+    window.addEventListener('pointerdown', onIntroPointer, true);
 
     // 3D 那边挂了就没人派事件，不能一直黑着，兜个底
     guardTimer = window.setTimeout(() => {

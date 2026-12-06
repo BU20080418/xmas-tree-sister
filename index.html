@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Grand Luxury Tree · 手势控制 3D 圣诞树</title>
+    <title>圣诞快乐，姐姐 · 手势控制 3D 圣诞树</title>
     <meta name="description" content="用手势和照片点亮的 3D 粒子圣诞树，基于 Three.js 与 MediaPipe。">
     <meta name="theme-color" content="#050d1a">
 
@@ -68,24 +68,25 @@
     </div>
 
     <!--
-        开场标题卡：0ms 淡入，3D 那边 3000ms 派发 xmas:intro-done 后淡出
-        （js/ui.js 的 initIntro 负责），点一下 / 按 Esc 空格回车可跳过。
-        整卡是装饰性的，真正的内容标题在下面的 h1，所以这里 aria-hidden。
+        开场标题卡：0ms 淡入，3000ms 起淡出（js/ui.js 的 initIntro 负责节拍），
+        点页面上任意位置即关闭。整卡是装饰性的，真正的内容标题在下面的 h1，
+        所以这里 aria-hidden。
     -->
     <div id="intro-card" aria-hidden="true">
         <div class="intro-card">
-            <p class="intro-kicker">Grand Luxury Tree</p>
-            <p class="intro-title">圣诞快乐</p>
+            <p class="intro-kicker">For My Sister</p>
+            <p class="intro-title">圣诞快乐，姐姐</p>
             <div class="intro-line"></div>
-            <p class="intro-sub">一棵会读手势的树</p>
+            <p class="intro-sub">今晚这棵树，只为你亮</p>
         </div>
-        <p class="intro-hint">点击或按任意键跳过</p>
+        <p class="intro-hint">点任意处关闭</p>
     </div>
 
     <div id="canvas-container"></div>
 
     <div id="ui-layer">
-        <h1 data-ready="false">Merry Christmas</h1>
+        <h1 data-ready="false">圣诞快乐，姐姐</h1>
+        <p class="h1-sub" data-ready="false">今晚这棵树，只为你亮</p>
 
         <div class="controls-wrapper" id="controls" data-ready="false">
             <div class="btn-group btn-group-photo">

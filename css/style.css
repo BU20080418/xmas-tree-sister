@@ -93,6 +93,18 @@ h1 {
     text-align: center;
 }
 
+/* 副标题：手写体栈跟 intro-sub 同一套，一行小字，不跟 h1 抢视线 */
+.h1-sub {
+    margin: 10px 0 0;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", system-ui, sans-serif;
+    font-size: clamp(11px, 2.6vw, 14px);
+    font-weight: 300;
+    letter-spacing: 0.3em;
+    text-align: center;
+    color: rgba(248, 233, 199, 0.82);
+    text-shadow: 0 0 22px rgba(0, 0, 0, 0.9), 0 1px 10px rgba(0, 0, 0, 0.85);
+}
+
 /* ============ 控制按钮 ============ */
 .controls-wrapper {
     position: absolute;
@@ -593,6 +605,9 @@ body.webcam-off #status-panel {
 @media (max-width: 480px) {
     h1 { letter-spacing: 1px; }
 
+    /* 390 宽下「圣诞快乐，姐姐」7 个字加字距会顶到边，收紧一档 */
+    .h1-sub { letter-spacing: 0.18em; font-size: 10.5px; }
+
     #onboarding { padding: 12px; }
 
     .onboarding-card {
@@ -603,6 +618,8 @@ body.webcam-off #status-panel {
 /* 横屏手机：高度比宽度金贵，标题和提示让位给 3D 画面 */
 @media (max-width: 720px) and (max-height: 420px) {
     h1 { display: none; }
+
+    .h1-sub { display: none; }
 
     #webcam-wrapper {
         top: 10px;
@@ -1651,6 +1668,7 @@ html[data-intro="off"] #intro-card {
 }
 
 html[data-intro="off"] h1[data-ready="false"],
+html[data-intro="off"] .h1-sub[data-ready="false"],
 html[data-intro="off"] .controls-wrapper[data-ready="false"],
 html[data-intro="off"] #status-panel[data-ready="false"],
 html[data-intro="off"] #side-tools[data-ready="false"] {
@@ -1659,6 +1677,7 @@ html[data-intro="off"] #side-tools[data-ready="false"] {
 }
 
 html[data-intro="on"] h1,
+html[data-intro="on"] .h1-sub,
 html[data-intro="on"] .controls-wrapper,
 html[data-intro="on"] #status-panel,
 html[data-intro="on"] #side-tools {
@@ -1680,6 +1699,7 @@ body.intro-playing {
    （不用一堆 setTimeout，事件一到 CSS 自己排队）
    ============================================================ */
 h1,
+.h1-sub,
 .controls-wrapper,
 #status-panel,
 #side-tools {
@@ -1689,6 +1709,10 @@ h1,
 
 h1 {
     transition-delay: 0ms;
+}
+
+.h1-sub {
+    transition-delay: 40ms;
 }
 
 #status-panel {
@@ -1709,6 +1733,7 @@ h1 {
 }
 
 h1[data-ready="false"],
+.h1-sub[data-ready="false"],
 .controls-wrapper[data-ready="false"],
 #status-panel[data-ready="false"],
 #side-tools[data-ready="false"] {
