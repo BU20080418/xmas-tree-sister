@@ -1,0 +1,1965 @@
+/* ============ 基础 ============ */
+/* 手机浏览器地址栏收起/展开时 100vh 会跳，用 height:100% + absolute 铺满更稳 */
+html,
+body {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    overflow: hidden;
+    background: radial-gradient(circle at center, #0f2027 0%, #203a43 50%, #2c5364 100%);
+    background-color: #050d1a;
+    font-family: 'Times New Roman', serif;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#canvas-container {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+}
+
+/* ============ 加载遮罩 ============ */
+#loader {
+    position: absolute;
+    inset: 0;
+    background: #050d1a;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.8s ease-out;
+}
+
+.spinner {
+    width: 40px;
+    height: 40px;
+    border: 1px solid rgba(212, 175, 55, 0.2);
+    border-top: 1px solid #d4af37;
+    border-radius: 50%;
+    /* 纯 transform 动画，交给合成线程跑，主线程卡住也不停 */
+    animation: spin 1s linear infinite;
+    will-change: transform;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+.loader-text {
+    color: #d4af37;
+    font-size: 14px;
+    letter-spacing: 4px;
+    margin-top: 20px;
+    text-transform: uppercase;
+    font-weight: 100;
+}
+
+/* 尊重「减少动态效果」的系统偏好 */
+@media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+}
+
+/* ============ UI 层 ============ */
+#ui-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 40px;
+    box-sizing: border-box;
+    transition: opacity 0.5s ease;
+}
+
+h1 {
+    color: #fceea7;
+    font-size: clamp(28px, 6vw, 56px);
+    margin: 0;
+    font-weight: 400;
+    letter-spacing: 6px;
+    text-shadow: 0 0 50px rgba(252, 238, 167, 0.6);
+    background: linear-gradient(to bottom, #fff, #eebb66);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-family: 'Cinzel', 'Times New Roman', serif;
+    opacity: 0.9;
+    text-align: center;
+}
+
+/* ============ 控制按钮 ============ */
+.controls-wrapper {
+    position: absolute;
+    top: 30px;
+    right: 30px;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    z-index: 20;
+    transition: opacity 0.5s ease;
+}
+
+.btn-group {
+    display: flex;
+    gap: 10px;
+}
+
+.upload-btn {
+    background: rgba(20, 20, 20, 0.6);
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    color: #d4af37;
+    padding: 10px 20px;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    font-size: 10px;
+    transition: all 0.4s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(5px);
+    min-width: 120px;
+}
+
+.upload-btn:hover,
+.upload-btn:focus-within {
+    background: #d4af37;
+    color: #000;
+    box-shadow: 0 0 20px rgba(212, 175, 55, 0.5);
+}
+
+/* 当前形态：按钮直接点亮，手势切换时也会跟着变 */
+.mode-btn[aria-pressed='true'] {
+    background: rgba(212, 175, 55, 0.88);
+    border-color: #d4af37;
+    color: #050d1a;
+    box-shadow: 0 0 16px rgba(212, 175, 55, 0.35);
+}
+
+.mode-group[hidden] {
+    display: none;
+}
+
+.hint-text {
+    color: rgba(212, 175, 55, 0.5);
+    font-size: 9px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    text-align: right;
+    line-height: 1.6;
+}
+
+/* 触摸设备换一套操作说明：没有滚轮、也没有键盘 */
+.hint-touch {
+    display: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .hint-pointer { display: none; }
+    .hint-touch { display: inline; }
+}
+
+input[type='file'] {
+    /* 不能用 display:none，否则键盘用户无法聚焦到 label 里的 input */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* ============ 摄像头预览 ============ */
+#webcam-wrapper {
+    position: absolute;
+    bottom: 30px;
+    left: 30px;
+    /* 270x200 太大，桌面收到 200x150，跟状态条并排也不抢位置 */
+    width: 200px;
+    height: 150px;
+    border: 1px solid rgba(185, 138, 60, 0.55);
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.55);
+    border-radius: 6px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 50;
+    /* 不再是纯黑：#000 在深色场景里像块补丁，改成能透出背景的深蓝 + 轻毛玻璃 */
+    background: rgba(6, 10, 20, 0.55);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    transition: opacity 0.5s ease;
+}
+
+/* 空态：极淡的手掌轮廓 + 一行人话，手进来就淡出 */
+#webcam-wrapper .cam-empty {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity 0.25s ease;
+}
+
+#webcam-wrapper:not(.cam-empty) .cam-empty {
+    opacity: 0;
+}
+
+#webcam-wrapper .cam-empty svg {
+    width: 42%;
+    max-width: 74px;
+    height: auto;
+    color: #f3dfa8;
+    opacity: 0.07;
+}
+
+#webcam-wrapper .cam-empty span {
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: rgba(243, 223, 168, 0.55);
+    text-shadow: 0 0 12px rgba(0, 0, 0, 0.8);
+}
+
+#webcam {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* 镜像，符合照镜子的直觉 */
+}
+
+/*
+ * 摄像头下拉：外框 pointer-events:none 是为了不挡住场景拖拽，
+ * 但 select 自己得能把鼠标事件收回来（子元素可以覆盖祖先的 none）。
+ * 默认收起成一个小标签，鼠标移进预览区才展开，免得常驻遮挡画面。
+ * 例外：触屏没有 hover；状态条判定为黑帧时也要强制展开，否则用户找不到「换一个」。
+ */
+#cam-select {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    max-width: 160px;
+    padding: 1px 4px;
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(212, 175, 55, 0.9);
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    border-radius: 3px;
+    pointer-events: auto;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    text-overflow: ellipsis;
+}
+
+#webcam-wrapper:hover #cam-select,
+#cam-select:focus {
+    opacity: 1;
+}
+
+#cam-select:disabled {
+    cursor: default;
+}
+
+/* 触屏没有 hover：摄像头下拉常显（不然换不了黑帧设备） */
+@media (hover: none), (pointer: coarse) {
+    #cam-select { opacity: 1; }
+}
+
+/* 状态条判定为黑帧/无画面时，强制展开下拉 */
+body.cam-attention #cam-select { opacity: 1; }
+
+/* ============ 状态面板 ============ *
+ * 不在 #webcam-wrapper 里面：摄像头不可用时 gestures.js 会把预览整个 display:none，
+ * 提示必须活得比预览久。桌面端贴在预览正上方，宽度与预览对齐。
+ */
+#status-panel {
+    position: absolute;
+    left: 30px;
+    bottom: 248px;      /* 预览高 210 + 间距 8 + 底距 30 */
+    width: 280px;
+    z-index: 55;
+    pointer-events: none;
+    transition: opacity 0.5s ease;
+}
+
+#status-info {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid rgba(212, 175, 55, 0.22);
+    border-radius: 4px;
+    background: rgba(5, 13, 26, 0.78);
+    backdrop-filter: blur(6px);
+    font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    font-size: 11px;
+    line-height: 1.55;
+    color: rgba(252, 238, 167, 0.9);
+    pointer-events: none;   /* 面板不挡拖拽，只有刷新按钮自己收回事件 */
+}
+
+#status-info[data-tone='ok'] {
+    border-color: rgba(212, 175, 55, 0.5);
+    color: #fceea7;
+}
+
+#status-info[data-tone='warn'] {
+    border-color: rgba(245, 197, 102, 0.5);
+    color: #f5cf7a;
+}
+
+#status-info[data-tone='error'] {
+    border-color: rgba(255, 122, 107, 0.55);
+    color: #ff9c8a;
+}
+
+#status-info[data-tone='hint'],
+#status-info[data-tone='info'] {
+    border-color: rgba(212, 175, 55, 0.16);
+    color: rgba(252, 238, 167, 0.62);
+}
+
+.status-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-top: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 8px currentColor;
+}
+
+.status-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.status-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.status-action {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 11px;
+}
+
+.status-context {
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 9.5px;
+    word-break: break-all;
+}
+
+/* 原始技术串只给调参的人看：按 D 才出现 */
+.status-detail {
+    display: none;
+    color: rgba(255, 255, 255, 0.38);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 9.5px;
+    word-break: break-all;
+}
+
+.debug-visible .status-detail {
+    display: block;
+}
+
+.status-reload {
+    align-self: flex-start;
+    margin-top: 2px;
+    padding: 3px 0;
+    min-height: 26px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 10.5px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+    pointer-events: auto;   /* 面板本体不接事件，按钮要能点 */
+}
+
+.status-reload:hover,
+.status-reload:focus-visible {
+    color: #fff;
+}
+
+/* 黑帧时的第二句：换一路摄像头，字号更小一级，别抢主句 */
+.status-sub {
+    color: rgba(255, 255, 255, 0.56);
+    font-size: 10px;
+}
+
+/* 「重试」要一眼看得见：做成描边小按钮，跟下面的下划线按钮区分开 */
+.status-retry {
+    padding: 3px 10px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.status-retry:hover,
+.status-retry:focus-visible {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+/* 黑帧/遮挡：下拉框闪两下，把视线引到「换一路」上 */
+body.cam-flash #cam-select {
+    opacity: 1;
+    animation: cam-flash 1.6s ease-in-out 3;
+}
+
+@keyframes cam-flash {
+    0%, 100% {
+        box-shadow: 0 0 0 0 rgba(255, 214, 120, 0);
+    }
+    50% {
+        box-shadow: 0 0 0 3px rgba(255, 214, 120, 0.55);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.cam-flash #cam-select {
+        animation: none;
+        box-shadow: 0 0 0 2px rgba(255, 214, 120, 0.5);
+    }
+}
+
+/* 摄像头预览被隐藏后，状态条补到左下角，而不是悬在半空 */
+body.webcam-off #status-panel {
+    bottom: 30px;
+}
+
+/* ============ 快捷键状态 ============ */
+/* H：隐藏所有 UI，用于截图 / 录屏 */
+/*
+ * 只写 opacity:0 是不够的：.controls-wrapper 自己声明了 pointer-events:auto，
+ * 会盖过从祖先继承来的 none，于是「隐藏」后的按钮依然会吃掉点击 ——
+ * 想拖拽旋转却打开了文件选择框。visibility:hidden 既能真正取消命中测试，
+ * 也能让按钮退出 Tab 顺序；延迟 0.5s 生效是为了不打断淡出动画。
+ */
+.ui-hidden-all #ui-layer,
+.ui-hidden-all #webcam-wrapper,
+.ui-hidden-all #status-panel {
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 0.5s ease, visibility 0s linear 0.5s;
+}
+
+/*
+ * 这条必须单独写，且不能依赖上面那个带延迟的 visibility：
+ * 一是 .controls-wrapper 自己的 pointer-events:auto 会盖过祖先的 none，
+ * 二是 visibility 挂在 transition 上，延迟期间（以及标签页被浏览器冻结时）
+ * 按钮依然可点。pointer-events 不参与过渡，写在这里是立即生效的。
+ */
+.ui-hidden-all .controls-wrapper {
+    pointer-events: none;
+}
+
+/* D：手势原始数值默认隐藏，调阈值时才打开 */
+#debug-info {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    display: none;
+    color: rgba(212, 175, 55, 0.9);
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(0, 0, 0, 0.6);
+    padding: 2px 5px;
+    pointer-events: none;
+}
+
+.debug-visible #debug-info {
+    display: block;
+}
+
+/* ============ 小屏 / 触摸适配 ============ *
+ * 排布顺序（竖屏手机）：标题 → 预览 + 状态条 → 场景 → 控制区（贴底）。
+ * 控制区从下往上：提示 → 三个形态按钮 → 保存/说明 → 选照片，手指最容易够到
+ * 的是最常用的选照片。
+ */
+@media (max-width: 720px) {
+    #ui-layer {
+        padding-top: 18px;
+    }
+
+    h1 {
+        font-size: clamp(22px, 7vw, 34px);
+        letter-spacing: 2px;
+    }
+
+    .controls-wrapper {
+        top: auto;
+        bottom: calc(14px + env(safe-area-inset-bottom));
+        right: 12px;
+        left: 12px;
+        gap: 8px;
+        align-items: stretch;
+    }
+
+    .btn-group { justify-content: stretch; gap: 6px; }
+    .upload-btn {
+        flex: 1;
+        min-width: 0;       /* 三个形态按钮一行放得下，别被 120px 撑破 */
+        padding: 9px 8px;
+        letter-spacing: 1px;
+    }
+    .hint-text { text-align: center; }
+
+    /* 预览挪到标题下方，别再和 h1 叠在一起 */
+    #webcam-wrapper {
+        width: 120px;
+        height: 90px;
+        bottom: auto;
+        top: 76px;
+        left: 12px;
+    }
+
+    #cam-select {
+        max-width: calc(100% - 8px);
+        font-size: 9px;
+    }
+
+    #webcam-wrapper .cam-empty {
+        gap: 3px;
+    }
+
+    #webcam-wrapper .cam-empty svg {
+        width: 34%;
+        max-width: 40px;
+    }
+
+    #webcam-wrapper .cam-empty span {
+        font-size: 8px;
+        letter-spacing: 0.08em;
+    }
+
+    /* 状态条并排放在预览右侧，竖屏也能读完整句 */
+    #status-panel {
+        top: 76px;
+        left: 140px;
+        right: 12px;
+        bottom: auto;
+        width: auto;
+    }
+
+    #status-info {
+        padding: 6px 8px;
+        font-size: 10.5px;
+    }
+
+    /* 预览被隐藏时，状态条占满整行，位置不跳 */
+    body.webcam-off #status-panel {
+        top: 76px;
+        left: 12px;
+        right: 12px;
+        bottom: auto;
+    }
+
+    /*
+     * 黑帧提示比平时长两倍（主句 + 做法 + 换一路），在 120px 预览右侧只剩
+     * 200 出头能用，会挤成五行。此时把状态条落到预览下方，占满整行；
+     * 预览被隐藏（webcam-off）时上面那条已经接管，不重复设位置。
+     */
+    body.cam-attention:not(.webcam-off) #status-panel {
+        top: 172px;
+        left: 12px;
+        right: 12px;
+    }
+
+    .status-action { font-size: 10.5px; }
+    .status-sub { font-size: 9.5px; }
+}
+
+@media (max-width: 480px) {
+    h1 { letter-spacing: 1px; }
+
+    #onboarding { padding: 12px; }
+
+    .onboarding-card {
+        padding: 22px 18px;
+    }
+}
+
+/* 横屏手机：高度比宽度金贵，标题和提示让位给 3D 画面 */
+@media (max-width: 720px) and (max-height: 420px) {
+    h1 { display: none; }
+
+    #webcam-wrapper {
+        top: 10px;
+        width: 88px;
+        height: 66px;
+    }
+
+    #status-panel {
+        top: 10px;
+        left: 106px;
+    }
+
+    body.webcam-off #status-panel {
+        top: 10px;
+        left: 10px;
+    }
+
+    .hint-text { display: none; }
+    .controls-wrapper { gap: 5px; }
+    .upload-btn { padding: 6px; font-size: 9px; }
+
+    /* 横屏高度只有 400 出头，黑帧文案放到预览正下方，别再往下挪 90px */
+    body.cam-attention:not(.webcam-off) #status-panel {
+        top: 84px;
+        left: 10px;
+        right: 10px;
+    }
+}
+
+/* ============ 首次引导 ============ *
+ * 遮罩不再整屏高斯模糊：树本身就是这个页面最值得看的东西，
+ * 模糊掉等于让用户先读说明书再看展品。改用中间透、四周收的暗角，
+ * 树在卡片后面仍然能看见，卡片自己带一层小范围模糊保证文字清楚。
+ */
+#onboarding {
+    position: absolute;
+    inset: 0;
+    /* 高于开场卡 130：引导弹出时不能被他压住 */
+    z-index: 140;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    box-sizing: border-box;
+    background: radial-gradient(circle at 50% 42%, rgba(5, 13, 26, 0.38) 0%, rgba(5, 13, 26, 0.84) 78%);
+    animation: fade-in 0.45s ease both;
+    overflow-y: auto;       /* 横屏手机卡片会比视口高，允许滚动而不是被裁掉 */
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+#onboarding[hidden] {
+    display: none;
+}
+
+.onboarding-card {
+    max-width: 440px;
+    width: 100%;
+    max-height: calc(100% - 8px);
+    overflow-y: auto;
+    padding: 32px;
+    box-sizing: border-box;
+    margin: auto;           /* 配合 overflow-y:auto，卡片矮时仍然居中 */
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    border-radius: 6px;
+    background: rgba(10, 16, 28, 0.92);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    text-align: center;
+    animation: card-rise 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+/* 门楣小字：区分「第一次来」和「从操作说明再打开」 */
+.onboarding-eyebrow {
+    margin: 0 0 10px;
+    color: rgba(212, 175, 55, 0.55);
+    font-size: 10px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+}
+
+.onboarding-card h2 {
+    margin: 0 0 22px;
+    color: #fceea7;
+    font-family: 'Cinzel', 'Times New Roman', serif;
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: 3px;
+}
+
+/* 摄像头就绪与否：一行状态，颜色跟着状态下走 */
+.onboarding-cam {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin: 0 0 18px;
+    padding: 7px 10px;
+    border: 1px solid rgba(212, 175, 55, 0.16);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.03);
+    color: rgba(252, 238, 167, 0.62);
+    font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    font-size: 11.5px;
+    line-height: 1.5;
+    text-align: left;
+}
+
+.onboarding-cam-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 8px currentColor;
+}
+
+.onboarding-cam[data-tone='ok'] {
+    border-color: rgba(212, 175, 55, 0.5);
+    color: #fceea7;
+}
+
+.onboarding-cam[data-tone='warn'] {
+    border-color: rgba(245, 197, 102, 0.45);
+    color: #f5cf7a;
+}
+
+.onboarding-cam[data-tone='error'] {
+    border-color: rgba(255, 122, 107, 0.5);
+    color: #ff9c8a;
+}
+
+.gesture-list {
+    list-style: none;
+    margin: 0 0 22px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.gesture-list li {
+    display: grid;
+    grid-template-columns: 40px 1fr;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 2px 14px;
+    text-align: left;
+}
+
+.gesture-emoji {
+    grid-row: 1 / 3;
+    font-size: 30px;
+    line-height: 1;
+    text-align: center;
+}
+
+.gesture-list strong {
+    color: #d4af37;
+    font-size: 13px;
+    letter-spacing: 1px;
+    font-weight: 500;
+}
+
+.gesture-list li > span:last-child {
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* 挡板那条提示：本机真因，做成一句能照做的话，别塞进正文小字里淹没 */
+.onboarding-tip {
+    margin: 0 0 10px;
+    padding: 7px 10px;
+    border-left: 2px solid rgba(212, 175, 55, 0.6);
+    background: rgba(212, 175, 55, 0.08);
+    color: rgba(255, 236, 190, 0.9);
+    font-size: 11.5px;
+    line-height: 1.6;
+}
+
+.onboarding-note {
+    margin: 0 0 22px;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+.onboarding-note kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    border-radius: 3px;
+    color: #d4af37;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+}
+
+/* 主按钮：手机上也够大（44px 触控下限），并且整行宽时更好点 */
+.onboarding-start {
+    display: block;
+    margin: 0 auto;
+    min-width: 180px;
+    min-height: 44px;
+    padding: 12px 24px;
+    font-size: 11px;
+    letter-spacing: 6px;
+    text-indent: 6px;       /* 抵消字距带来的右侧空白，让「开始」看起来居中 */
+}
+
+/* 键盘焦点必须看得见：金色描边一圈，不和 hover 的实心填充混淆 */
+.upload-btn:focus-visible,
+.onboarding-start:focus-visible,
+.status-reload:focus-visible {
+    outline: 2px solid #fceea7;
+    outline-offset: 2px;
+}
+
+@keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes card-rise {
+    from { opacity: 0; transform: translateY(10px) scale(0.99); }
+    to { opacity: 1; transform: none; }
+}
+
+/* 矮屏（横屏手机、小窗口）：先保手势三条，门楣和提示让位 */
+@media (max-height: 560px) {
+    #onboarding { padding: 12px; align-items: flex-start; }
+    .onboarding-card { padding: 20px 20px 22px; }
+    .onboarding-eyebrow { display: none; }
+    .onboarding-card h2 { margin-bottom: 14px; font-size: 18px; }
+    .gesture-list { gap: 10px; margin-bottom: 14px; }
+    .gesture-emoji { font-size: 24px; }
+    .onboarding-cam { margin-bottom: 12px; padding: 5px 8px; }
+    .onboarding-tip { margin-bottom: 8px; padding: 5px 8px; font-size: 10.5px; }
+    .onboarding-note { font-size: 10.5px; margin-bottom: 16px; }
+    .onboarding-start { min-height: 40px; padding: 9px 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #onboarding,
+    .onboarding-card { animation: none; }
+}
+
+/* ============ 摄像头小窗：只露骨架，不露真脸 ============ */
+/*
+ * 用户的原话：小窗里不要出现真实画面（能看到人脸），只留「线连成的手掌」。
+ * 骨架 canvas 由 gestures.js 运行时注入到 #webcam-wrapper 里、盖在 video 上方，
+ * 所以这里只把 video 变透明：尺寸、位置、边框、下拉框都不动，骨架正好落在原来的框里。
+ * 亮度采样读的是 video 像素，跟 CSS 透明度无关，黑帧检测照旧生效。
+ */
+#webcam-wrapper #webcam {
+    opacity: 0;
+}
+
+/* ============ 照片悬停时的「上一张 / 下一张」 ============ */
+/*
+ * 照片一次只能在镜头前悬停一张，所以按钮永远只有一组，固定浮在画面下方，
+ * 不去挡照片中心（照片占屏高约 40%，中心在画面正中）。
+ * 平时半透明，鼠标移上去 / Tab 聚焦才实心；触屏没有 hover，直接给不透明。
+ */
+#photo-nav {
+    position: fixed;
+    left: 50%;
+    bottom: 96px;
+    transform: translateX(-50%);
+    z-index: 56;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    /* 悬停大图时这组按钮压在亮照片上：底色要够实、不要靠半透明，
+       原来 opacity .42 + 62% 底 在圣诞树/照片上直接糊成一片读不出来 */
+    background: rgba(6, 9, 15, 0.9);
+    border: 1px solid rgba(212, 175, 55, 0.55);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    opacity: 1;
+    transition: opacity 0.18s ease;
+}
+#photo-nav[hidden] { display: none; }
+#photo-nav:hover,
+#photo-nav:focus-within { opacity: 1; }
+
+/* 隐藏整个 UI 看壁纸时，这组按钮也跟着走 */
+body.ui-hidden-all #photo-nav { display: none; }
+
+.photo-nav-btn {
+    min-width: 104px;
+    min-height: 44px;          /* 触屏下限，拇指点得中 */
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(212, 175, 55, 0.55);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f6e6c0;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.photo-nav-btn:hover {
+    background: #d4af37;
+    border-color: #d4af37;
+    color: #050d1a;
+}
+.photo-nav-btn:active { transform: scale(0.97); }
+.photo-nav-btn:focus-visible { outline: 2px solid #ffcf6b; outline-offset: 2px; }
+
+.photo-nav-count {
+    min-width: 64px;
+    text-align: center;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+/* 手机上控件贴底，这组按钮就抬到控件上面去；宽度撑满，拇指够得着 */
+@media (max-width: 720px) {
+    #photo-nav {
+        left: 12px;
+        right: 12px;
+        bottom: calc(env(safe-area-inset-bottom) + 152px);
+        transform: none;
+        justify-content: space-between;
+        padding: 8px;
+        opacity: 0.94;
+    }
+    .photo-nav-btn {
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 48px;
+        font-size: 13px;
+    }
+    .photo-nav-count { min-width: 52px; font-size: 10px; }
+}
+
+/* 横屏手机只剩 400 多像素高，别再往中间挤 */
+@media (max-width: 720px) and (max-height: 420px) {
+    #photo-nav { bottom: calc(env(safe-area-inset-bottom) + 96px); }
+    .photo-nav-btn { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #photo-nav,
+    .photo-nav-btn { transition: none; }
+}
+
+/* ============ 手机适配（390×844 竖屏优先） ============ */
+/*
+ * 三件事：①地址栏收放时 100vh 会跳，用 dvh；②主栏只留三个键，其余收进浮层；
+ * ③横屏把工具栏折成左侧竖条，别挡住画面正中。桌面端一条都不生效。
+ */
+@supports (height: 100dvh) {
+    html,
+    body { height: 100dvh; }
+}
+
+/* 手机专用键：桌面端完全不出现，桌面布局与原来逐像素一致 */
+.mobile-bar-btn { display: none; }
+
+@media (max-width: 720px) {
+    /* 主栏：照片 + 换形态 + ⋯ 一行，提示文字单独占一行 */
+    .controls-wrapper {
+        left: 10px;
+        right: 10px;
+        bottom: calc(10px + env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    /* 手机上「选择文件夹」用不到：相册授权后一次就能多选，腾出宽度给主键 */
+    .btn-folder { display: none; }
+
+    .btn-group-photo { flex: 1 1 auto; min-width: 0; }
+
+    .mobile-bar-btn {
+        display: flex;
+        flex: 0 0 auto;
+        min-width: 0;
+        min-height: 44px;          /* 拇指点得中，别再是 35px 的小条 */
+        padding: 9px 12px;
+    }
+
+    .mobile-more-btn {
+        font-size: 15px;
+        letter-spacing: 0;
+        padding: 9px 14px;
+        line-height: 1;
+    }
+
+    .hint-text {
+        flex: 1 0 100%;
+        margin: 2px 0 0;
+        font-size: 9px;
+        line-height: 1.5;
+        text-align: center;
+    }
+
+    /* 浮层：换形态 / 保存、说明，都贴在主栏正上方，点空白处收起 */
+    .btn-group-file,
+    .mode-group {
+        position: fixed;
+        left: 10px;
+        right: 10px;
+        bottom: calc(96px + env(safe-area-inset-bottom));
+        display: none;
+        flex-wrap: wrap;
+        justify-content: stretch;
+        gap: 6px;
+        padding: 10px;
+        background: rgba(5, 13, 26, 0.94);
+        border: 1px solid rgba(212, 175, 55, 0.38);
+        border-radius: 10px;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        z-index: 26;
+    }
+
+    /* data-open 由 ui.js 控制；[hidden] 优先，demo 模式换形态照旧隐藏 */
+    .btn-group-file[data-open='true']:not([hidden]),
+    .mode-group[data-open='true']:not([hidden]) { display: flex; }
+
+    .btn-group-file .upload-btn,
+    .mode-group .upload-btn {
+        flex: 1 1 calc(50% - 6px);
+        min-height: 44px;
+    }
+
+    /* 翻页条抬到主栏上方：主栏约 84px（44 键 + 提示两行 + 间距） */
+    #photo-nav { bottom: calc(102px + env(safe-area-inset-bottom)); }
+
+    /* 刘海/挖孔屏顶部让开，标题不顶着状态栏 */
+    #ui-layer { padding-top: calc(14px + env(safe-area-inset-top)); }
+    #webcam-wrapper { top: calc(62px + env(safe-area-inset-top)); }
+    #status-panel { top: calc(62px + env(safe-area-inset-top)); }
+    body.webcam-off #status-panel { top: calc(62px + env(safe-area-inset-top)); }
+    body.cam-attention:not(.webcam-off) #status-panel {
+        top: calc(158px + env(safe-area-inset-top));
+    }
+}
+
+/* 横屏手机：高度只剩 390 左右，工具栏折成左侧竖条，画面正中留空 */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1024px) {
+    .controls-wrapper {
+        top: calc(8px + env(safe-area-inset-top));
+        bottom: calc(8px + env(safe-area-inset-bottom));
+        left: calc(8px + env(safe-area-inset-left));
+        right: auto;
+        width: auto;
+        max-width: 148px;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        justify-content: center;
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    .btn-group-photo { flex: 0 0 auto; }
+    .controls-wrapper .upload-btn { padding: 8px 10px; font-size: 9.5px; }
+    .mobile-more-btn { padding: 6px 10px; }
+
+    /* 横屏 844 宽已经超出 720 那条断点，这里得自己再收一次：主栏照样只留三个键 */
+    .btn-folder { display: none; }
+    .mobile-bar-btn {
+        display: flex;
+        flex: 0 0 auto;
+        min-width: 0;
+        min-height: 40px;
+    }
+    .hint-text { display: none; }
+
+    .btn-group-file,
+    .mode-group {
+        left: calc(8px + env(safe-area-inset-left));
+        right: auto;
+        top: 50%;
+        bottom: auto;
+        transform: translateY(-50%);
+        width: 236px;
+        z-index: 27;
+        display: none;
+    }
+
+    .btn-group-file[data-open='true']:not([hidden]),
+    .mode-group[data-open='true']:not([hidden]) { display: flex; }
+
+    /* 横屏只有 390 高：引导卡原来 358px 还差 12px，「开始」掉到屏外，这里压一压 */
+    #onboarding { padding: 8px; }
+    .onboarding-card {
+        padding: 14px 18px;
+        max-height: calc(100dvh - 16px);
+    }
+    .onboarding-card h2 { font-size: 18px; margin: 4px 0 8px; }
+
+    /* 竖条在左，翻页条回到底部居中，谁也不压谁 */
+    #photo-nav {
+        left: 50%;
+        right: auto;
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        width: min(420px, calc(100vw - 180px));
+    }
+}
+
+/* 触屏没有 hover：浮层按钮别等悬停才可读 */
+@media (hover: none) {
+    .mode-group .upload-btn:not(.mode-btn[aria-pressed='true']),
+    .btn-group-file .upload-btn {
+        color: #f3dfa8;
+        border-color: rgba(212, 175, 55, 0.5);
+        background: rgba(255, 255, 255, 0.05);
+    }
+}
+
+/* ==========================================================================
+   右下角工具条：音乐 / 暂停旋转 / 查看代码
+   - 竖排在照片翻页条之上，桌面贴右下角；手机上抬到底栏 + 翻页条之上
+   - 默认半透明 0.5，鼠标移上来 / 键盘聚焦 / 展开面板时才实心
+   - 尺寸 44×44（触屏拇指下限），手机端缩到 40
+   ========================================================================== */
+#side-tools {
+    position: fixed;
+    right: 30px;
+    bottom: 30px;
+    z-index: 57;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.tool-btn {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 12px;
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    background: rgba(10, 14, 20, 0.6);
+    color: #f3dfa8;
+    font-family: inherit;
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.5;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+#side-tools:hover .tool-btn,
+.tool-btn:hover,
+.tool-btn:focus-visible {
+    opacity: 1;
+    background: rgba(22, 28, 38, 0.92);
+}
+
+.tool-btn:focus-visible {
+    outline: 2px solid rgba(255, 240, 190, 0.9);
+    outline-offset: 2px;
+}
+
+/* 正在播放 / 已暂停旋转 / 面板展开：实心描边，一眼能看出状态 */
+.tool-btn[aria-pressed='true'],
+.tool-btn[aria-expanded='true'],
+.tool-btn.is-active {
+    opacity: 1;
+    border-color: rgba(212, 175, 55, 0.95);
+    background: rgba(38, 30, 10, 0.82);
+    color: #fff3cf;
+}
+
+.tool-icon {
+    display: block;
+    pointer-events: none;
+}
+
+/* 暂停态：音符上划一道斜杠，不靠左右两个不同字形去分辨 */
+#tool-music:not(.is-playing)::after {
+    content: '';
+    position: absolute;
+    width: 22px;
+    height: 1.5px;
+    background: currentColor;
+    border-radius: 1px;
+    transform: rotate(-45deg);
+    pointer-events: none;
+}
+
+/* 找不到音乐文件：灰下去 + 一道斜杠，点了也只给提示 */
+#tool-music.is-missing {
+    color: rgba(243, 223, 168, 0.45);
+    border-color: rgba(212, 175, 55, 0.22);
+    cursor: help;
+}
+
+#tool-music.is-missing::after {
+    content: '';
+    position: absolute;
+    width: 24px;
+    height: 1.5px;
+    background: currentColor;
+    transform: rotate(-45deg);
+}
+
+/* 键盘用户：这三个键没有文字，聚焦时给一个名字 */
+.tool-btn:focus-visible::before {
+    content: attr(aria-label);
+    position: absolute;
+    right: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(8, 11, 16, 0.94);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    color: #f3dfa8;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+/* ---------- 代码面板 ---------- */
+#code-panel {
+    position: fixed;
+    right: 30px;
+    /* 160 而不是 88：照片悬停时底部有翻页条（96 + 58），面板要整块让开它 */
+    bottom: 160px;
+    z-index: 58;
+    width: min(620px, 48vw);
+    height: min(540px, 62vh);
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    background: rgba(10, 13, 18, 0.95);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    transform-origin: bottom right;
+    animation: code-panel-in 0.18s ease-out;
+}
+
+#code-panel[hidden] {
+    display: none;
+}
+
+@keyframes code-panel-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #code-panel {
+        animation: none;
+    }
+}
+
+.code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px 8px 14px;
+    border-bottom: 1px solid rgba(212, 175, 55, 0.22);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.code-title {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: #f3dfa8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.code-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.code-act {
+    min-height: 26px;
+    min-width: 40px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    background: rgba(255, 255, 255, 0.04);
+    color: #f3dfa8;
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.code-act:hover,
+.code-act:focus-visible {
+    background: rgba(212, 175, 55, 0.18);
+}
+
+.code-close {
+    min-width: 28px;
+    padding: 0;
+}
+
+.code-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+}
+
+.code-files {
+    width: 168px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 6px 4px;
+    overflow-y: auto;
+    border-right: 1px solid rgba(212, 175, 55, 0.16);
+    background: rgba(255, 255, 255, 0.015);
+}
+
+.code-file {
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(243, 223, 168, 0.72);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.code-file:hover,
+.code-file:focus-visible {
+    background: rgba(212, 175, 55, 0.14);
+    color: #fff3cf;
+}
+
+.code-file.is-active {
+    background: rgba(212, 175, 55, 0.22);
+    color: #fff3cf;
+}
+
+.code-pre {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 8px 0 14px;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #d8dde6;
+    tab-size: 4;
+    white-space: pre;
+    -webkit-overflow-scrolling: touch;
+}
+
+.code-line {
+    display: flex;
+    padding: 0 12px 0 0;
+}
+
+.code-line:hover {
+    background: rgba(255, 255, 255, 0.035);
+}
+
+.code-ln {
+    flex: 0 0 auto;
+    width: 46px;
+    padding-right: 10px;
+    text-align: right;
+    color: rgba(140, 152, 170, 0.55);
+    user-select: none;
+}
+
+.code-txt {
+    flex: 1;
+    white-space: pre;
+}
+
+/* 隐藏整个 UI 看壁纸时，工具条和面板一起走 */
+body.ui-hidden-all #side-tools,
+body.ui-hidden-all #code-panel {
+    display: none;
+}
+
+/* ---------- 手机：抬到底栏与翻页条之上 ---------- */
+@media (max-width: 720px) {
+    #side-tools {
+        right: 10px;
+        bottom: calc(180px + env(safe-area-inset-bottom, 0px));
+        gap: 6px;
+    }
+
+    .tool-btn {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        font-size: 16px;
+    }
+
+    #code-panel {
+        left: 8px;
+        right: 8px;
+        width: auto;
+        bottom: calc(180px + env(safe-area-inset-bottom, 0px));
+        height: min(58vh, 430px);
+    }
+
+    .code-files {
+        width: 124px;
+    }
+
+    .code-ln {
+        width: 34px;
+        padding-right: 8px;
+    }
+
+    .code-pre {
+        font-size: 11px;
+    }
+}
+
+/* 手机横屏：高度不够，工具条贴右侧中部，面板占大半屏 */
+@media (max-width: 1024px) and (max-height: 480px) and (orientation: landscape) {
+    #side-tools {
+        right: 8px;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        gap: 6px;
+    }
+
+    .tool-btn {
+        width: 38px;
+        height: 38px;
+    }
+
+    #code-panel {
+        left: 166px;
+        right: 58px;
+        /* 横屏翻页条贴底居中（y 320 起），面板停在它上面 */
+        bottom: 74px;
+        width: auto;
+        height: calc(100vh - 84px);
+    }
+}
+
+/* ============================================================
+   开场标题卡（DOM 层）
+   节拍跟随 js/main.js 派发的 xmas:intro-done（3000ms）：
+   0ms 淡入 → 3000ms 起 600ms 淡出。所有动效只碰 opacity/transform，
+   不触发布局；prefers-reduced-motion 下缩短到 200ms 直接显形。
+   ============================================================ */
+#intro-card {
+    position: fixed;
+    inset: 0;
+    z-index: 130;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    overflow: hidden;
+    /* 半透明深蓝：中间留亮，让 3D 的星空和刚起漩涡的粒子透出来，边缘 vignette 压暗收边 */
+    background:
+        radial-gradient(120% 90% at 50% 45%, rgba(6, 10, 20, 0.5) 0%, rgba(6, 10, 20, 0.66) 55%, rgba(3, 6, 12, 0.9) 100%);
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+}
+
+/* 星点：几层不同大小的径向渐变平铺，缓慢漂移 */
+#intro-card::before {
+    content: '';
+    position: absolute;
+    inset: -10%;
+    background-image:
+        radial-gradient(1.6px 1.6px at 14% 22%, rgba(255, 255, 255, 0.52), transparent 100%),
+        radial-gradient(1.2px 1.2px at 72% 14%, rgba(200, 225, 255, 0.46), transparent 100%),
+        radial-gradient(1.4px 1.4px at 38% 74%, rgba(255, 240, 200, 0.42), transparent 100%),
+        radial-gradient(1px 1px at 86% 62%, rgba(255, 255, 255, 0.38), transparent 100%),
+        radial-gradient(1.2px 1.2px at 58% 40%, rgba(255, 255, 255, 0.28), transparent 100%);
+    background-size: 320px 320px, 260px 260px, 380px 380px, 210px 210px, 440px 440px;
+    opacity: 0.85;
+    /* 只动 transform：星点层能交给合成线程，主线程被长帧卡住时它照样在漂。
+       改成 transform 后位移必须小于 inset 留的 10% 余量，否则边缘会露白。 */
+    animation: intro-stars 40s linear infinite;
+    will-change: transform;
+    pointer-events: none;
+}
+
+/* 四周 vignette：压住四角，中间不动，3D 画面从中间透出来 */
+#intro-card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(112% 92% at 50% 45%, transparent 26%, rgba(3, 6, 12, 0.42) 72%, rgba(2, 4, 9, 0.72) 100%);
+    pointer-events: none;
+}
+
+@keyframes intro-stars {
+    to {
+        /* 位移控制在 inset:-10% 的余量内（1440 宽时约 144px），老实现动的是
+           background-position，那是主线程的重绘属性，长帧里会当场定格。 */
+        transform: translate3d(40px, 40px, 0);
+    }
+}
+
+.intro-card {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    padding: 0 24px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.intro-kicker {
+    margin: 0;
+    font-size: 10px;
+    letter-spacing: 0.42em;
+    text-transform: uppercase;
+    color: rgba(243, 223, 168, 0.7);
+    text-shadow: 0 0 22px rgba(0, 0, 0, 0.95), 0 1px 10px rgba(0, 0, 0, 0.9);
+    animation: intro-rise 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) 0.12s both;
+}
+
+.intro-title {
+    margin: 0.16em 0 0;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", system-ui, sans-serif;
+    font-weight: 200;
+    font-size: clamp(38px, 10.5vw, 96px);
+    line-height: 1.12;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+    /* 淡金渐隐：上白下金，别太亮 */
+    text-shadow: 0 0 30px rgba(0, 0, 0, 0.85), 0 2px 16px rgba(0, 0, 0, 0.7);
+    background-image: linear-gradient(180deg, #fffdf4 0%, #f0d79a 52%, #b98f45 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: intro-title-in 1.2s cubic-bezier(0.16, 0.84, 0.24, 1) 0.24s both;
+}
+
+.intro-line {
+    width: min(320px, 62vw);
+    height: 1px;
+    margin: 20px auto 0;
+    background: linear-gradient(90deg, transparent, rgba(212, 175, 55, 0.75), transparent);
+    transform-origin: center;
+    animation: intro-line-grow 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 0.5s both;
+}
+
+.intro-sub {
+    margin: 14px 0 0;
+    font-size: clamp(11px, 2.6vw, 14px);
+    letter-spacing: 0.32em;
+    color: rgba(248, 233, 199, 0.9);
+    /* 卡片是半透明的，字直接压在粒子上，靠重投影而不是加粗/描边拉开对比 */
+    text-shadow: 0 0 32px rgba(0, 0, 0, 0.95), 0 1px 14px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.9);
+    animation: intro-rise 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 0.68s both;
+}
+
+.intro-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    margin: 0;
+    z-index: 2;
+    text-align: center;
+    font-size: 11px;
+    letter-spacing: 0.22em;
+    color: rgba(255, 255, 255, 0.5);
+    text-shadow: 0 0 18px rgba(0, 0, 0, 0.95), 0 1px 8px rgba(0, 0, 0, 0.9);
+    animation: intro-rise 1s ease 0.5s both;
+}
+
+@keyframes intro-rise {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes intro-title-in {
+    0% {
+        opacity: 0;
+        transform: translateY(18px) scale(0.985);
+    }
+    100% {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes intro-line-grow {
+    from {
+        opacity: 0;
+        transform: scaleX(0);
+    }
+    to {
+        opacity: 1;
+        transform: scaleX(1);
+    }
+}
+
+/* 淡出后彻底退出交互与绘制 */
+#intro-card.is-out {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+/* 首帧就定生死：不播就彻底不绘制；播放中 HUD 全藏，连一帧都不闪 */
+html[data-intro="off"] #intro-card {
+    display: none;
+}
+
+html[data-intro="off"] h1[data-ready="false"],
+html[data-intro="off"] .controls-wrapper[data-ready="false"],
+html[data-intro="off"] #status-panel[data-ready="false"],
+html[data-intro="off"] #side-tools[data-ready="false"] {
+    opacity: 1;
+    transform: none;
+}
+
+html[data-intro="on"] h1,
+html[data-intro="on"] .controls-wrapper,
+html[data-intro="on"] #status-panel,
+html[data-intro="on"] #side-tools {
+    opacity: 0;
+    transform: translateY(12px);
+}
+
+html[data-intro="on"] #photo-nav {
+    opacity: 0;
+}
+
+/* 开场期间别让页面跟着滚 */
+body.intro-playing {
+    overflow: hidden;
+}
+
+/* ============================================================
+   HUD 入场：靠 data-ready 切换，错开 60ms 由 CSS transition-delay 给
+   （不用一堆 setTimeout，事件一到 CSS 自己排队）
+   ============================================================ */
+h1,
+.controls-wrapper,
+#status-panel,
+#side-tools {
+    transition: opacity 0.6s cubic-bezier(0.22, 0.61, 0.36, 1),
+                transform 0.6s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+h1 {
+    transition-delay: 0ms;
+}
+
+#status-panel {
+    transition-delay: 60ms;
+}
+
+.controls-wrapper {
+    transition-delay: 120ms;
+}
+
+#side-tools {
+    transition-delay: 180ms;
+}
+
+/* 翻页条自己有 translateX(-50%) 居中，别动 transform，只淡 */
+#photo-nav {
+    transition: opacity 0.5s ease 60ms;
+}
+
+h1[data-ready="false"],
+.controls-wrapper[data-ready="false"],
+#status-panel[data-ready="false"],
+#side-tools[data-ready="false"] {
+    opacity: 0;
+    transform: translateY(12px);
+}
+
+#photo-nav[data-ready="false"] {
+    opacity: 0;
+}
+
+/* ============================================================
+   加载层进度条：不确定进度用一条来回扫的滑块
+   ============================================================ */
+.loader-bar {
+    width: 168px;
+    height: 2px;
+    margin-top: 20px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: rgba(212, 175, 55, 0.14);
+}
+
+.loader-bar i {
+    display: block;
+    width: 42%;
+    height: 100%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, #d4af37, transparent);
+    /* 同上：扫光只动 transform */
+    animation: loader-sweep 1.5s ease-in-out infinite;
+    will-change: transform;
+}
+
+@keyframes loader-sweep {
+    0% {
+        transform: translateX(-120%);
+    }
+    100% {
+        transform: translateX(320%);
+    }
+}
+
+/* ============================================================
+   视觉统一：深墨蓝毛玻璃 + 金描边 + 12px 圆角
+   ============================================================ */
+.upload-btn {
+    position: relative;
+    border-radius: 10px;
+    background: rgba(12, 20, 34, 0.62);
+    border: 1px solid rgba(212, 175, 55, 0.34);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: color 0.28s ease, background 0.28s ease,
+                border-color 0.28s ease, transform 0.18s ease, opacity 0.28s ease;
+}
+
+/* 1px 金边从中心向两侧展开 */
+.upload-btn::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid rgba(255, 228, 160, 0.92);
+    opacity: 0;
+    transform: scaleX(0.32);
+    transform-origin: center;
+    transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.32s ease;
+    pointer-events: none;
+}
+
+.upload-btn:hover::after,
+.upload-btn:focus-visible::after {
+    opacity: 1;
+    transform: scaleX(1);
+}
+
+.upload-btn:hover {
+    background: rgba(20, 30, 48, 0.72);
+    border-color: rgba(212, 175, 55, 0.5);
+}
+
+/* 深蓝底上 10px 金字的对比度补一点，别糊成一片 */
+.upload-btn {
+    color: #f0d79a;
+    text-shadow: 0 0 10px rgba(212, 175, 55, 0.22);
+}
+
+/* 选中态的金色别被 hover 覆盖掉 */
+.upload-btn[aria-pressed="true"]:hover {
+    background: rgba(212, 175, 55, 0.18);
+    border-color: rgba(212, 175, 55, 0.8);
+}
+
+/* 点击 0.96 回弹 */
+.upload-btn:active {
+    transform: scale(0.96);
+}
+
+/* 面板统一：同样的玻璃、同样的 12px 圆角 */
+#code-panel,
+#status-info,
+#photo-nav,
+.onboarding-card {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+#code-panel,
+#photo-nav {
+    border-radius: 12px;
+}
+
+#code-panel {
+    border: 1px solid rgba(212, 175, 55, 0.26);
+    background: rgba(8, 14, 26, 0.86);
+}
+
+.tool-btn {
+    border-radius: 10px;
+    transition: color 0.28s ease, background 0.28s ease,
+                border-color 0.28s ease, transform 0.18s ease;
+}
+
+.tool-btn:active {
+    transform: scale(0.94);
+}
+
+/* 顶部标题：压低金色光晕，别晃眼 */
+h1 {
+    font-weight: 300;
+    text-shadow: 0 0 42px rgba(252, 238, 167, 0.26);
+}
+
+/* 状态条指示灯：绿=识别中 / 黄=未检测到手 / 红=被遮挡 */
+#status-info[data-tone="ok"] .status-dot {
+    background: #57d68a;
+    box-shadow: 0 0 8px rgba(87, 214, 138, 0.85);
+}
+
+#status-info[data-tone="warn"] .status-dot {
+    background: #f2c14e;
+    box-shadow: 0 0 8px rgba(242, 193, 78, 0.85);
+}
+
+#status-info[data-tone="hint"] .status-dot {
+    background: #f2c14e;
+    box-shadow: 0 0 6px rgba(242, 193, 78, 0.55);
+}
+
+#status-info[data-tone="error"] .status-dot {
+    background: #ef5f5f;
+    box-shadow: 0 0 8px rgba(239, 95, 95, 0.9);
+}
+
+/* 状态条文字：小字距收紧一点，读起来更像界面而不是报错 */
+.status-title {
+    letter-spacing: 0.02em;
+}
+
+/* ============================================================
+   减少动态效果：开场缩到 200ms 直接显形，HUD 也直接到位
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+    #intro-card,
+    #intro-card.is-out {
+        transition: opacity 0.2s linear, visibility 0s linear 0.2s;
+    }
+
+    #intro-card::before {
+        animation: none;
+    }
+
+    .intro-kicker,
+    .intro-title,
+    .intro-line,
+    .intro-sub,
+    .intro-hint {
+        animation: none;
+    }
+
+    h1,
+    .controls-wrapper,
+    #status-panel,
+    #side-tools {
+        transition: opacity 0.2s linear, transform 0.2s linear;
+        transition-delay: 0ms;
+    }
+
+    .upload-btn::after,
+    .upload-btn,
+    .tool-btn {
+        transition: none;
+    }
+
+    .loader-bar i {
+        animation-duration: 2.6s;
+    }
+
+    body.cam-flash #cam-select {
+        animation: none;
+        border-color: #f2c14e;
+    }
+}
+
+/* ============================================================
+   小屏微调：390 宽下别让开场卡标题被字距撑出横向溢出
+   ============================================================ */
+/* 390 宽下底栏从 12px 起跳会压出 2px 竖向溢出，这里缩到 8px */
+@media (max-width: 720px) {
+    .controls-wrapper[data-ready="false"] {
+        transform: translateY(8px);
+    }
+}
+
+@media (max-width: 480px) {
+    .intro-title {
+        letter-spacing: 0.1em;
+        font-size: clamp(34px, 11vw, 48px);
+    }
+
+    .intro-sub {
+        letter-spacing: 0.22em;
+    }
+
+    .intro-hint {
+        font-size: 10px;
+        letter-spacing: 0.16em;
+    }
+}
+
+/* 横屏矮屏：把标题卡压扁，避免上下顶到边 */
+@media (max-height: 480px) and (orientation: landscape) {
+    .intro-title {
+        font-size: clamp(26px, 7vh, 44px);
+        margin-top: 0.1em;
+    }
+
+    .intro-kicker {
+        display: none;
+    }
+
+    .intro-line {
+        margin-top: 10px;
+    }
+
+    .intro-sub {
+        margin-top: 8px;
+    }
+
+    .intro-hint {
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+}

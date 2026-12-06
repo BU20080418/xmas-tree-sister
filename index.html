@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Grand Luxury Tree · 手势控制 3D 圣诞树</title>
+    <meta name="description" content="用手势和照片点亮的 3D 粒子圣诞树，基于 Three.js 与 MediaPipe。">
+    <meta name="theme-color" content="#050d1a">
+
+    <!-- 分享到社交平台时的预览卡片 -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Grand Luxury Tree · 手势控制 3D 圣诞树">
+    <meta property="og:description" content="挥挥手就能让这棵粒子圣诞树炸裂成星云，还能把你的照片挂上去。Three.js + MediaPipe，纯前端。">
+    <meta property="og:url" content="https://timo8848.github.io/gesture-Christmas_tree-3d_with_photo/">
+    <meta property="og:image" content="https://timo8848.github.io/gesture-Christmas_tree-3d_with_photo/assets/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <!--
+        开场卡播不播，必须在首帧之前定下来：等 js/ui.js 模块跑完再判断，
+        「不播」的情况下也会先闪一下标题卡。这里与 initIntro 的规则一致：
+        ?intro=0 跳过、?intro=1 强制播、系统「减少动态效果」跳过、同标签页只播一次。
+        结果写在 <html data-intro="on|off">，由 CSS 决定是否绘制。
+    -->
+    <script>
+        (function () {
+            var mode = 'off';
+            try {
+                var param = new URLSearchParams(location.search).get('intro');
+                var seen = false;
+                try {
+                    seen = sessionStorage.getItem('xmas-intro-seen') === '1';
+                } catch (e) {
+                    seen = false;
+                }
+                // 减少动态效果：不演开场，HUD 直接显形（CSS 里 off 分支会立刻把它们放出来）
+                var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (calm) mode = 'off';                 // ���濪��������̬Ч����һ�ɲ��ţ��� ?intro=1 Ҳ�ǣ�
+                else if (param === '0' || seen) mode = 'off';
+                else mode = 'on';                       // ?intro=1 ��������ǿ���ط�
+            } catch (e) {
+                mode = 'off';
+            }
+            document.documentElement.setAttribute('data-intro', mode);
+        })();
+    </script>
+
+    <link rel="stylesheet" href="css/style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./vendor/three/three.module.js",
+            "three/addons/": "./vendor/three/addons/",
+            "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.js"
+        }
+    }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div class="loader-text">正在装载回忆</div>
+        <!-- 不确定进度就用一条来回扫的滑块：比转圈更能说明「还在动」 -->
+        <div class="loader-bar" aria-hidden="true"><i></i></div>
+    </div>
+
+    <!--
+        开场标题卡：0ms 淡入，3D 那边 3000ms 派发 xmas:intro-done 后淡出
+        （js/ui.js 的 initIntro 负责），点一下 / 按 Esc 空格回车可跳过。
+        整卡是装饰性的，真正的内容标题在下面的 h1，所以这里 aria-hidden。
+    -->
+    <div id="intro-card" aria-hidden="true">
+        <div class="intro-card">
+            <p class="intro-kicker">Grand Luxury Tree</p>
+            <p class="intro-title">圣诞快乐</p>
+            <div class="intro-line"></div>
+            <p class="intro-sub">一棵会读手势的树</p>
+        </div>
+        <p class="intro-hint">点击或按任意键跳过</p>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <h1 data-ready="false">Merry Christmas</h1>
+
+        <div class="controls-wrapper" id="controls" data-ready="false">
+            <div class="btn-group btn-group-photo">
+                <label class="upload-btn btn-folder">
+                    选择文件夹
+                    <input type="file" id="folder-input" webkitdirectory directory multiple>
+                </label>
+
+                <label class="upload-btn">
+                    选择照片
+                    <input type="file" id="file-input" multiple accept="image/*">
+                </label>
+            </div>
+            <div class="btn-group btn-group-file" id="save-group" data-open="false">
+                <button class="upload-btn" id="save-btn" type="button">保存图片</button>
+                <button class="upload-btn" id="help-btn" type="button">操作说明</button>
+            </div>
+            <!-- 没有键盘的设备（手机/平板）也得能换形态，这三个按钮就是 T / S 的替代 -->
+            <div class="btn-group mode-group" id="mode-group" role="group" aria-label="切换形态" data-open="false">
+                <button class="upload-btn mode-btn" type="button" data-mode="TREE" aria-pressed="true">聚成树</button>
+                <button class="upload-btn mode-btn" type="button" data-mode="SCATTER" aria-pressed="false">散开</button>
+                <button class="upload-btn mode-btn" type="button" data-mode="FOCUS" aria-pressed="false">看照片</button>
+                <button class="upload-btn" id="recall-photo-btn" type="button" title="把飞出来的照片收回去">收回照片</button>
+            </div>
+            <!--
+                手机端把上面两排收进浮层，主栏只留「选择照片 / 换形态 / ⋯」三个键：
+                三排按钮竖着占掉近 200px，390 宽的屏上正好压在树顶和照片中心。
+                这两个按钮桌面端 display:none，行为和现在完全一致。
+            -->
+            <button class="upload-btn mobile-bar-btn" id="mode-toggle" type="button"
+                    aria-expanded="false" aria-controls="mode-group">换形态</button>
+            <button class="upload-btn mobile-bar-btn mobile-more-btn" id="more-toggle" type="button"
+                    aria-expanded="false" aria-controls="save-group" aria-label="更多操作">⋯</button>
+            <p class="hint-text">
+                <span class="hint-pointer">拖拽旋转 · 滚轮缩放 · 点照片飞到眼前<br>H 隐藏界面 · T 聚成树 · S 散开 · D 调试</span>
+                <span class="hint-touch">单指拖动旋转 · 双指捏合缩放<br>点照片飞到眼前 · 点底部的按钮换形态</span>
+            </p>
+        </div>
+    </div>
+
+    <!--
+        首次进入的引导：不讲清楚要做什么手势，用户开了摄像头也只会发愣。
+        做成真正的模态对话框：role=dialog + aria-modal + 标题关联，
+        打开时焦点落在「开始」，Tab 只在卡片里循环，Esc / 点空白处关闭。
+    -->
+    <div id="onboarding" role="dialog" aria-modal="true"
+         aria-labelledby="onboarding-title" aria-describedby="onboarding-note" hidden>
+        <div class="onboarding-card">
+            <p class="onboarding-eyebrow" id="onboarding-eyebrow">第一次来</p>
+            <h2 id="onboarding-title">用手势控制这棵树</h2>
+            <ul class="gesture-list">
+                <li>
+                    <span class="gesture-emoji" aria-hidden="true">✊</span>
+                    <strong>握拳</strong>
+                    <span>粒子聚合成圣诞树</span>
+                </li>
+                <li>
+                    <span class="gesture-emoji" aria-hidden="true">🖐️</span>
+                    <strong>张开手掌</strong>
+                    <span>炸裂成星云，左右移动手掌转动视角</span>
+                </li>
+                <li>
+                    <span class="gesture-emoji" aria-hidden="true">🤏</span>
+                    <strong>捏合手指</strong>
+                    <span>随机抓一张照片放大到眼前</span>
+                </li>
+            </ul>
+            <!-- 摄像头到底通没通，直接写在卡片里：卡片挡住状态条，用户看不见就只会对着镜头干挥手 -->
+            <p class="onboarding-cam" id="onboarding-cam" data-tone="hint">
+                <span class="onboarding-cam-dot" aria-hidden="true"></span>
+                <span class="onboarding-cam-text" id="onboarding-cam-text">正在连接摄像头…</span>
+            </p>
+            <!-- 本次事故的真因：挡板挡住镜头，页面只能报「未检测到手」 -->
+            <p class="onboarding-tip" id="onboarding-tip">
+                画面全黑 → 先检查摄像头前面的物理挡板 / 盖板有没有推开。
+            </p>
+            <p class="onboarding-note" id="onboarding-note">
+                <span class="hint-pointer">手离镜头一臂远、整只手进画面最稳。没有摄像头也能玩：拖拽旋转、滚轮缩放，<kbd>T</kbd> / <kbd>S</kbd> 切换形态。</span>
+                <span class="hint-touch">手离镜头一臂远、整只手进画面最稳。没有摄像头也能玩：单指拖动旋转、双指捏合缩放，点底部按钮切换形态。</span>
+            </p>
+            <button class="upload-btn onboarding-start" id="onboarding-close" type="button">开始</button>
+        </div>
+    </div>
+
+    <div id="webcam-wrapper" class="cam-empty">
+        <video id="webcam" autoplay playsinline muted></video>
+        <!--
+            没检测到手时的空态：细金线框 + 极淡的手掌轮廓 + 一行提示。
+            不放真人画面，也不铺黑底 —— 之前那块 270x200 的纯黑方块很脏。
+            有手时 gestures.js 会给 #webcam-wrapper 摘掉 .cam-empty，这层自己淡出。
+        -->
+        <div class="cam-empty" aria-hidden="true">
+            <svg viewBox="0 0 64 76" fill="none" aria-hidden="true">
+                <path d="M22 44V20a4 4 0 0 1 8 0v20M30 40V14a4 4 0 0 1 8 0v26M38 40V19a4 4 0 0 1 8 0v27M46 44V27a4 4 0 0 1 8 0v22c0 13-8 23-21 23-11 0-17-5-21-15l-5-13a4 4 0 0 1 7-3l4 8"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>把手放进画面</span>
+        </div>
+        <div id="debug-info">—</div>
+        <!-- 笔记本常同时挂着红外(Windows Hello)和真摄像头，默认设备一旦选到红外就先换回来 -->
+        <select id="cam-select" title="切换摄像头" disabled>
+            <option>摄像头</option>
+        </select>
+    </div>
+
+    <!--
+        状态条独立于摄像头预览：摄像头不可用时 gestures.js 会把整个预览隐藏掉，
+        状态若还挂在预览里就一起消失了 —— 而这恰恰是最需要告诉用户怎么办的时候。
+    -->
+    <div id="status-panel" data-ready="false">
+        <div id="status-info" role="status" aria-live="polite" aria-atomic="true" data-tone="info">正在初始化…</div>
+    </div>
+
+    <!--
+        照片飞到眼前悬停时才出现：换上一张 / 换下一张。
+        它不打开任何弹层 —— 点一下就是让 3D 里那张照片换成另一张（走 xmas:photo-next / xmas:photo-prev）。
+        平时半透明，鼠标移上来或键盘聚焦才实心；照片收回时整组隐藏。
+    -->
+    <!--
+        右下角三个工具：音乐 / 暂停旋转 / 查看代码。
+        竖排放在照片翻页条之上 —— 翻页条在底部居中，两者水平不打架；
+        手机上抬到底栏和翻页条之上（见 css 里的 720px 段），三个 rect 不相交。
+    -->
+    <div id="side-tools" role="group" aria-label="工具" data-ready="false">
+        <button class="tool-btn" id="tool-music" type="button" aria-pressed="false" aria-label="播放背景音乐" title="播放音乐">
+            <span class="tool-icon" aria-hidden="true">♪</span>
+        </button>
+        <button class="tool-btn" id="tool-rotation" type="button" aria-pressed="false" aria-label="暂停旋转" title="暂停旋转">
+            <span class="tool-icon" id="tool-rotation-icon" aria-hidden="true">⏸</span>
+        </button>
+        <button class="tool-btn" id="tool-code" type="button" aria-expanded="false" aria-label="查看代码" title="查看代码">
+            <span class="tool-icon" aria-hidden="true">&lt;/&gt;</span>
+        </button>
+    </div>
+
+    <!--
+        代码面板：点文件名 fetch 同目录源码，逐行带行号渲染。
+        面板本身不缓存整棵树，只缓存看过的文件（js/code-viewer.js 里的 cache）。
+    -->
+    <section id="code-panel" hidden aria-label="查看代码">
+        <header class="code-head">
+            <span class="code-title" id="code-panel-title">查看代码</span>
+            <div class="code-actions">
+                <button class="code-act" id="code-copy" type="button">复制</button>
+                <button class="code-act code-close" id="code-close" type="button" aria-label="关闭代码面板">✕</button>
+            </div>
+        </header>
+        <div class="code-main">
+            <nav class="code-files" id="code-files" role="tablist" aria-label="文件列表"></nav>
+            <pre class="code-pre" id="code-pre">选择左边的文件…</pre>
+        </div>
+    </section>
+
+    <div id="photo-nav" role="group" aria-label="切换照片" hidden>
+        <button class="photo-nav-btn" id="photo-nav-prev" type="button">‹ 上一张</button>
+        <span class="photo-nav-count" id="photo-nav-count" aria-live="polite">照片</span>
+        <button class="photo-nav-btn" id="photo-nav-next" type="button">下一张 ›</button>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
